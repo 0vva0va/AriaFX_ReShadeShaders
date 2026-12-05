@@ -114,7 +114,7 @@ uniform bool _UseDither <
 	ui_tooltip  = "Enable Dither";
     ui_category = "Dither";
     ui_category_closed = true;
-> = false;
+> = true;
 
 
 // -- Tonemapping -- /
@@ -287,11 +287,7 @@ float4 ColoursPass(float4 position : SV_POSITION, float2 texcoord : TEXCOORD) : 
     if (_UseTonemap) {
         float2 initVars = TonemappingSDRInit(_WHITEPOINT);
         linearColour = mul(Common::REC709_TO_REC2020, linearColour);
-        linearColour = ApplyTonemapping(linearColour, 
-                 initVars.r, 
-              initVars.g, 
-                          _WHITEPOINT,  
-                                 _BlendRatio, _FadeStart, _FadeEnd);
+        linearColour = ApplyTonemapping(linearColour, initVars.r, initVars.g, _WHITEPOINT, _BlendRatio, _FadeStart, _FadeEnd);
         linearColour = mul(Common::REC2020_TO_REC709, linearColour);
     }
 
