@@ -146,8 +146,122 @@ uniform float _FilterNormalSensitivity < __UNIFORM_SLIDER_FLOAT1
 > = 128.0;
 
 
+// Denoise
+uniform int iDebugView <
+    ui_type = "combo";
+    ui_label = "Debug View";
+    ui_items = "Off\0Denoised AO\0Raw AO\0Split (raw | denoised)\0Normals\0Filter Confidence (pass 1)\0";
+    ui_tooltip = "Filter Confidence: green = strict edge-aware filter is working,\n"
+                 "red = it rejected most taps and fell back to the relaxed filter (hair, thin geometry).";
+> = 0;
+
+uniform float fRadius <
+    ui_type = "slider";
+    ui_category = "Kernel";
+    ui_label = "Pass 1 Radius (pixels)";
+    ui_tooltip = "Radius of the wide first pass.";
+    ui_min = 1.0; ui_max = 32.0; ui_step = 0.5;
+> = 10.0;
+
+uniform float fPass2Scale <
+    ui_type = "slider";
+    ui_category = "Kernel";
+    ui_label = "Pass 2 Radius Scale";
+    ui_tooltip = "Second pass radius as a fraction of pass 1. 0 disables pass 2.";
+    ui_min = 0.0; ui_max = 1.0; ui_step = 0.05;
+> = 0.5;
+
+uniform float fFalloff <
+    ui_type = "slider";
+    ui_category = "Kernel";
+    ui_label = "Spatial Falloff";
+    ui_tooltip = "Gaussian falloff towards the edge of the kernel. 0 = flat disk.";
+    ui_min = 0.0; ui_max = 8.0; ui_step = 0.1;
+> = 2.0;
+
+uniform bool bRotate <
+    ui_category = "Kernel";
+    ui_label = "Per-pixel Kernel Rotation";
+    ui_tooltip = "Rotates the tap pattern with interleaved gradient noise. Trades banding for fine grain.";
+> = true;
+
+uniform float fPlaneTol <
+    ui_type = "slider";
+    ui_category = "Edge Stopping";
+    ui_label = "Plane Tolerance";
+    ui_tooltip = "Allowed distance from the center pixel's tangent plane, relative to its depth.\n"
+                 "Lower = sharper edges, but depth noise can break up flat surfaces.";
+    ui_min = 0.001; ui_max = 0.1; ui_step = 0.001;
+> = 0.01;
+
+uniform float fNormalPower <
+    ui_type = "slider";
+    ui_category = "Edge Stopping";
+    ui_label = "Normal Sharpness";
+    ui_tooltip = "Exponent on the normal dot product. Higher = stricter about surface orientation.";
+    ui_min = 1.0; ui_max = 64.0; ui_step = 1.0;
+> = 12.0;
+
+uniform float fRangeSigma <
+    ui_type = "slider";
+    ui_category = "Edge Stopping";
+    ui_label = "AO Range Sigma (base)";
+    ui_tooltip = "How different an AO value may be from the local average before its weight drops.\n"
+                 "Lower keeps contact shadow detail but leaves more noise. 0 = range weight off.";
+    ui_min = 0.0; ui_max = 1.0; ui_step = 0.01;
+> = 0.20;
+
+uniform float fNoiseAdapt <
+    ui_type = "slider";
+    ui_category = "Noise Adaptation";
+    ui_label = "Range Sigma Noise Adaptation";
+    ui_tooltip = "Widens the AO range sigma by this multiple of the local noise standard deviation,\n"
+                 "so very noisy areas are averaged instead of rejected. 0 = fixed sigma.";
+    ui_min = 0.0; ui_max = 4.0; ui_step = 0.1;
+> = 1.5;
+
+uniform float fNoiseRadius <
+    ui_type = "slider";
+    ui_category = "Noise Adaptation";
+    ui_label = "Noise Radius Boost";
+    ui_tooltip = "Grows the kernel radius in noisy areas (up to 1 + this value times the base radius).\n"
+                 "0 = fixed radius.";
+    ui_min = 0.0; ui_max = 3.0; ui_step = 0.1;
+> = 1.0;
+
+uniform float fFallback <
+    ui_type = "slider";
+    ui_category = "Thin Geometry Fallback";
+    ui_label = "Fallback Threshold";
+    ui_tooltip = "Pixels where less than this fraction of the kernel passes the strict plane/normal\n"
+                 "tests blend towards the relaxed filter. 0 = never fall back (v1 behaviour).";
+    ui_min = 0.0; ui_max = 1.0; ui_step = 0.01;
+> = 0.30;
+
+uniform float fRelaxTol <
+    ui_type = "slider";
+    ui_category = "Thin Geometry Fallback";
+    ui_label = "Relaxed Depth Tolerance";
+    ui_tooltip = "Relative depth difference allowed by the relaxed filter (no normals, no plane test).\n"
+                 "Raise it if hair is still noisy, lower it if AO bleeds onto a distant background.";
+    ui_min = 0.005; ui_max = 0.3; ui_step = 0.005;
+> = 0.05;
+
+
+#ifndef AO_INPUT_CHANNEL
+    #define AO_INPUT_CHANNEL r
+#endif
+#ifndef AO_DENOISE_TAPS
+    #define AO_DENOISE_TAPS 16
+#endif
+
+#define SKY_DEPTH 0.999
+
+
 
 static const uint CORTAO_SEED = 0x9E3779B9u; 
+
+
 
 
 #define ASPECT float(BUFFER_WIDTH *  BUFFER_RCP_HEIGHT)
@@ -256,6 +370,23 @@ sampler NearestBorderSSAOSampler { Texture = OcclusionOutputTex; MagFilter = POI
 texture FilterPassOutputTex     { Width = BUFFER_WIDTH; Height = BUFFER_HEIGHT; Format = R8; };
 storage stFilterPassOutput		{ Texture = FilterPassOutputTex; };
 sampler FilterPassOutputSampler { Texture = FilterPassOutputTex; };
+
+
+// Bilat Denoise
+texture texAOGuide { Width = BUFFER_WIDTH; Height = BUFFER_HEIGHT; Format = RGBA16F; };
+sampler sAOGuide   { Texture = texAOGuide; MagFilter = POINT; MinFilter = POINT; MipFilter = POINT; };
+
+texture texAOTemp  { Width = BUFFER_WIDTH; Height = BUFFER_HEIGHT; Format = RG16F; };
+sampler sAOTemp    { Texture = texAOTemp; MagFilter = POINT; MinFilter = POINT; MipFilter = POINT; };
+
+texture texAODenoised { Width = BUFFER_WIDTH; Height = BUFFER_HEIGHT; Format = R16F; };
+sampler sAODenoised   { Texture = texAODenoised; MagFilter = POINT; MinFilter = POINT; MipFilter = POINT; };
+
+
+
+
+texture AOCleanTex { Width = BUFFER_WIDTH; Height = BUFFER_HEIGHT; Format = R8; };
+sampler AOCleanSampler { Texture = AOCleanTex; };
 
 
 texture BentNormalsLUT8  < source = "BentNormalsLUT8.png"; >  { Width = 256; Height = 1;   Format = RG8; };
@@ -1092,6 +1223,238 @@ void CORTAOFilterPassCS(uint2 threadID : SV_DispatchThreadID) {
 | =======================================================================================
 | =======================================================================================
 |
+| DENOISE PASS
+|
+| =======================================================================================
+| =======================================================================================
+*/
+
+int2 ClampPx(int2 p)
+{
+    return clamp(p, int2(0, 0), int2(BUFFER_WIDTH - 1, BUFFER_HEIGHT - 1));
+}
+
+float2 ViewScale()
+{
+    float t = tan(radians(_FOV * 0.5));
+    return float2(t * (float)BUFFER_WIDTH / (float)BUFFER_HEIGHT, t);
+}
+
+// View space: +x right, +y up, +z into the screen. z is the linear 0..1 depth;
+// the absolute unit does not matter because every tolerance is relative to depth.
+float3 ViewPos(int2 p, float z, float2 vs)
+{
+    p = ClampPx(p);
+    float2 uv  = (float2(p) + 0.5) * BUFFER_PIXEL_SIZE;
+    float2 ndc = float2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+    return float3(ndc * vs * z, z);
+}
+
+float FetchDepth(int2 p)
+{
+    p = ClampPx(p);
+    return ReShade::GetLinearizedDepth((float2(p) + 0.5) * BUFFER_PIXEL_SIZE);
+}
+
+float FetchAO(int2 p, bool second)
+{
+    p = ClampPx(p);
+    return second ? tex2Dfetch(sAOTemp, p).x
+                  : tex2Dfetch(FilterPassOutputSampler, p).AO_INPUT_CHANNEL;
+}
+
+float InterleavedGradientNoise(float2 p)
+{
+    return frac(52.9829189 * frac(dot(p, float2(0.06711056, 0.00583715))));
+}
+
+//------------------------------------------------------------------------------
+// Pass 1: guide buffer (view-space normal.xyz + linear depth.w)
+//------------------------------------------------------------------------------
+float4 PS_Guide(float4 vpos : SV_Position, float2 uv : TEXCOORD) : SV_Target
+{
+    int2   p  = int2(vpos.xy);
+    float2 vs = ViewScale();
+
+    float zc = FetchDepth(p);
+    float zl = FetchDepth(p + int2(-1,  0));
+    float zr = FetchDepth(p + int2( 1,  0));
+    float zu = FetchDepth(p + int2( 0, -1));
+    float zd = FetchDepth(p + int2( 0,  1));
+
+    float3 pc = ViewPos(p, zc, vs);
+    float3 pl = ViewPos(p + int2(-1,  0), zl, vs);
+    float3 pr = ViewPos(p + int2( 1,  0), zr, vs);
+    float3 pu = ViewPos(p + int2( 0, -1), zu, vs);
+    float3 pd = ViewPos(p + int2( 0,  1), zd, vs);
+
+    // Use the side with the smaller depth jump so normals stay clean at silhouettes.
+    // Both vectors point right / down on screen, so cross(dx, dy) faces the camera.
+    float3 dx = abs(zl - zc) < abs(zr - zc) ? (pc - pl) : (pr - pc);
+    float3 dy = abs(zu - zc) < abs(zd - zc) ? (pc - pu) : (pd - pc);
+
+    float3 n = cross(dx, dy);
+    n *= rsqrt(max(dot(n, n), 1e-20));
+
+    return float4(n, zc);
+}
+
+//------------------------------------------------------------------------------
+// Bilateral filter (shared by both filter passes)
+// returns float2(filtered AO, confidence)
+//------------------------------------------------------------------------------
+float2 Bilateral(int2 p, bool second)
+{
+    float4 gc  = tex2Dfetch(sAOGuide, p);
+    float  aoC = FetchAO(p, second);
+    float  zc  = gc.w;
+
+    float baseRadius = second ? fRadius * fPass2Scale : fRadius;
+    if (zc >= SKY_DEPTH || baseRadius < 0.5)
+        return float2(aoC, 1.0);
+
+    // ---- Local statistics: 3x3 tent-weighted mean and standard deviation ----
+    float m = 0.0, m2 = 0.0;
+    [unroll]
+    for (int y = -1; y <= 1; y++)
+    {
+        [unroll]
+        for (int x = -1; x <= 1; x++)
+        {
+            float v  = (x == 0 && y == 0) ? aoC : FetchAO(p + int2(x, y), second);
+            float wt = (2 - abs(x)) * (2 - abs(y));
+            m  += v * wt;
+            m2 += v * v * wt;
+        }
+    }
+    m  *= 0.0625;
+    m2 *= 0.0625;
+    float stddev = sqrt(max(m2 - m * m, 0.0));
+
+    // Noisy areas get a wider kernel and a more forgiving range sigma.
+    float radius  = baseRadius * (1.0 + fNoiseRadius * saturate(stddev * 4.0));
+    bool  rangeOn = fRangeSigma > 0.0;
+    float sigma   = max(fRangeSigma + fNoiseAdapt * stddev, 1e-4);
+
+    float3 nc = gc.xyz;
+    float2 vs = ViewScale();
+    float3 pc = ViewPos(p, zc, vs);
+    float  invTol   = 1.0 / max(fPlaneTol * zc, 1e-6);
+    float  relaxInv = 1.0 / max(fRelaxTol * zc, 1e-6);
+
+    // Decorrelate the two passes, optionally rotate per pixel.
+    float rot = second ? 1.2345 : 0.0;
+    if (bRotate)
+        rot += InterleavedGradientNoise(float2(p) + (second ? 17.0 : 0.0)) * 6.28318530718;
+
+    float sumS = aoC, wsumS = 1.0;   // strict:  plane + normal + range
+    float sumR = aoC, wsumR = 1.0;   // relaxed: relative depth + range
+    float wGeo = 0.0, wIdeal = 0.0;  // for the confidence estimate
+
+    [unroll]
+    for (int i = 0; i < AO_DENOISE_TAPS; i++)
+    {
+        float  r   = sqrt((i + 0.5) / AO_DENOISE_TAPS);   // 0..1, uniform over the disk
+        float  a   = i * 2.39996323 + rot;                // golden angle
+        float2 off = float2(cos(a), sin(a)) * (r * radius);
+
+        int2   q   = ClampPx(p + int2(round(off)));
+        float4 gq  = tex2Dfetch(sAOGuide, q);
+        float  aoQ = FetchAO(q, second);
+
+        float wSp = exp(-fFalloff * r * r);
+
+        float wRange = 1.0;
+        if (rangeOn)
+        {
+            float dr = (aoQ - m) / sigma;
+            wRange = exp(-dr * dr);
+        }
+
+        // Strict: plane distance from the center's tangent plane + orientation
+        float3 pq  = ViewPos(q, gq.w, vs);
+        float  d   = dot(nc, pq - pc) * invTol;
+        float  geo = exp(-d * d) * pow(saturate(dot(nc, gq.xyz)), fNormalPower);
+        float  wS  = wSp * wRange * geo;
+
+        // Relaxed: only a relative depth check
+        float  dz  = (gq.w - zc) * relaxInv;
+        float  wR  = wSp * wRange * exp(-dz * dz);
+
+        sumS += aoQ * wS;  wsumS += wS;
+        sumR += aoQ * wR;  wsumR += wR;
+
+        wGeo   += wSp * geo;
+        wIdeal += wSp;
+    }
+
+    float strictAO  = sumS / wsumS;
+    float relaxedAO = sumR / wsumR;
+
+    // Confidence: fraction of the kernel the strict geometric tests accepted.
+    float conf  = wGeo / max(wIdeal, 1e-5);
+    float trust = fFallback > 0.0 ? smoothstep(0.0, fFallback, conf) : 1.0;
+
+    return float2(lerp(relaxedAO, strictAO, trust), conf);
+}
+
+float4 PS_Filter1(float4 vpos : SV_Position, float2 uv : TEXCOORD) : SV_Target
+{
+    float2 res = Bilateral(int2(vpos.xy), false);
+    return float4(res.x, res.y, 0.0, 1.0);
+}
+
+float4 PS_Filter2(float4 vpos : SV_Position, float2 uv : TEXCOORD) : SV_Target
+{
+    float ao = Bilateral(int2(vpos.xy), true).x;
+    return float4(ao, ao, ao, 1.0);
+}
+
+//------------------------------------------------------------------------------
+// Debug view (leaves the image untouched when set to Off)
+//------------------------------------------------------------------------------
+float4 PS_Debug(float4 vpos : SV_Position, float2 uv : TEXCOORD) : SV_Target
+{
+    float3 col = tex2D(ReShade::BackBuffer, uv).rgb;
+    int2   p   = int2(vpos.xy);
+
+    float raw = tex2Dfetch(FilterPassOutputSampler, p).AO_INPUT_CHANNEL;
+    float den = tex2Dfetch(sAODenoised, p).x;
+
+    if (iDebugView == 1)
+        col = float3(den, den, den);
+    else if (iDebugView == 2)
+        col = float3(raw, raw, raw);
+    else if (iDebugView == 3)
+    {
+        float v = uv.x < 0.5 ? raw : den;
+        col = float3(v, v, v);
+        if (abs(uv.x - 0.5) < BUFFER_PIXEL_SIZE.x)
+            col = float3(1.0, 0.2, 0.2);
+    }
+    else if (iDebugView == 4)
+    {
+        float3 n = tex2Dfetch(sAOGuide, p).xyz;
+        col = float3(n.x, n.y, -n.z) * 0.5 + 0.5;
+    }
+    else if (iDebugView == 5)
+    {
+        float c = saturate(tex2Dfetch(sAOTemp, p).y);
+        col = lerp(float3(0.9, 0.1, 0.1), float3(0.1, 0.8, 0.2), c);
+    }
+	else if (iDebugView == 0)
+    {
+        col *= den;
+    }
+
+    return float4(col, 1.0);
+}
+
+
+/*
+| =======================================================================================
+| =======================================================================================
+|
 | FINAL PASS
 |
 |	Adds occlusion values to screen
@@ -1099,9 +1462,9 @@ void CORTAOFilterPassCS(uint2 threadID : SV_DispatchThreadID) {
 | =======================================================================================
 | =======================================================================================
 */
-float4 CORTAOPass(float4 position : SV_POSITION, float2 texcoord : TEXCOORD) : SV_TARGET {
+float4 CORTAOFinalPass(float4 position : SV_POSITION, float2 texcoord : TEXCOORD) : SV_TARGET {
     float3 colour = tex2D(ReShade::BackBuffer, texcoord).rgb;
-	float  occ   = tex2D(OcclusionOutputSampler, texcoord).r;
+	float  occ    = tex2D(AOCleanSampler, texcoord).r;
 
     return saturate(float4(colour * occ, 1.0));
 }
@@ -1143,8 +1506,28 @@ technique AriaFXCORTAO < ui_label = "AriaFX: CORTAO"; ui_tooltip = "AO"; > {
         DispatchSizeY = CEIL_DIV(BUFFER_HEIGHT, 8);
     }
 
-	pass { // Final Pass - Add AO
+    pass Guide {
         VertexShader = PostProcessVS;
-        PixelShader  = CORTAOPass;
+        PixelShader  = PS_Guide;
+        RenderTarget = texAOGuide;
     }
+    pass Filter1 {
+        VertexShader = PostProcessVS;
+        PixelShader  = PS_Filter1;
+        RenderTarget = texAOTemp;
+    }
+    pass Filter2 {
+        VertexShader = PostProcessVS;
+        PixelShader  = PS_Filter2;
+        RenderTarget = texAODenoised;
+    }
+    pass Debug {
+        VertexShader = PostProcessVS;
+        PixelShader  = PS_Debug;
+    }
+
+	// pass { // Final Pass - Add AO
+    //     VertexShader = PostProcessVS;
+    //     PixelShader  = CORTAOFinalPass;
+    // }
 }
