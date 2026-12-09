@@ -24,18 +24,18 @@
 
 
 
-/*
-| =======================================================
-| =======================================================
+/*-----------------------------------------------------------------
 |
-| PARAMETERS
 |
-| =======================================================
-| =======================================================
-*/
+|
+|  ReShade Parameters 
+|
+|	Parameters used in the passes
+|
+|
+|
+------------------------------------------------------------------*/
 #include "AriaFX/AriaFX_Common.fxh"
-
-#define _FarPlane RESHADE_DEPTH_LINEARIZATION_FAR_PLANE
 
 
 uniform float _NearPlane < __UNIFORM_SLIDER_FLOAT1
@@ -75,7 +75,10 @@ uniform bool _IsPerspective <
 uniform float _MaxRadius < __UNIFORM_SLIDER_FLOAT1
 	ui_min = 0.0; ui_max = 2.0;
 	ui_label    = "Max Radius";
-	ui_tooltip  = "The maximum world space radius of the SSAO. When maxRadius is set to a very large value, the limiting factor will primarily be the maxScreenspaceRadiusHeightRatio parameter, effectively making CORTAO use a constant screen space radius instead of a constant world space radius. This may be preferable in scenes with large depth ranges, to make sure that CORTAO can add meaningful ambient occlusion to objects of wildly different scales.";
+	ui_tooltip  = "The maximum world space radius of the SSAO. When maxRadius is set to a very large value,\n" 
+	"the limiting factor will primarily be the maxScreenspaceRadiusHeightRatio parameter, effectively making \n" 
+	"CORTAO use a constant screen space radius instead of a constant world space radius. This may be preferable\n"
+	"in scenes with large depth ranges, to make sure that CORTAO can add meaningful ambient occlusion to objects of wildly different scales.";
 	ui_category = "CORTAO Main Pass";
 	ui_category_closed = true;
 > = 0.5;
@@ -248,31 +251,31 @@ uniform float fRelaxTol <
 > = 0.05;
 
 
-#ifndef AO_INPUT_CHANNEL
-    #define AO_INPUT_CHANNEL r
-#endif
-#ifndef AO_DENOISE_TAPS
-    #define AO_DENOISE_TAPS 16
-#endif
-
-#define SKY_DEPTH 0.999
 
 
 
-static const uint CORTAO_SEED = 0x9E3779B9u; 
+/*-----------------------------------------------------------------
+|
+|
+|
+|  VARIABLES AND DEFINES
+|
+|	Variables and defines used in the passes
+|
+|
+|
+------------------------------------------------------------------*/
+#define      _FarPlane          RESHADE_DEPTH_LINEARIZATION_FAR_PLANE
 
-
-
-
-#define ASPECT float(BUFFER_WIDTH *  BUFFER_RCP_HEIGHT)
-#define PROJA  float(1.0 / ((ASPECT) * tan(radians(_FOV) * 0.5)))
-#define PROJC  float(1.0 / tan(radians(_FOV) * 0.5))
-#define PROJE  float(_FarPlane / (_NearPlane - _FarPlane))
-#define PROJF  float((_FarPlane * _NearPlane) / (_NearPlane - _FarPlane))
-#define PROJIA float((ASPECT) * tan(radians(_FOV) * 0.5))
-#define PROJIC float(tan(radians(_FOV) * 0.5))
-#define PROJIE float((_NearPlane - _FarPlane) / (_NearPlane * _FarPlane))
-#define PROJIF float(1.0 / _NearPlane)
+#define      ASPECT             float(BUFFER_WIDTH *  BUFFER_RCP_HEIGHT)
+#define      PROJA              float(1.0 / ((ASPECT) * tan(radians(_FOV) * 0.5)))
+#define      PROJC              float(1.0 / tan(radians(_FOV) * 0.5))
+#define      PROJE              float(_FarPlane / (_NearPlane - _FarPlane))
+#define      PROJF              float((_FarPlane * _NearPlane) / (_NearPlane - _FarPlane))
+#define      PROJIA             float((ASPECT) * tan(radians(_FOV) * 0.5))
+#define      PROJIC             float(tan(radians(_FOV) * 0.5))
+#define      PROJIE             float((_NearPlane - _FarPlane) / (_NearPlane * _FarPlane))
+#define      PROJIF             float(1.0 / _NearPlane)
 
 
 #define PROJECTION_MATRIX float4x4( \
@@ -288,83 +291,179 @@ static const uint CORTAO_SEED = 0x9E3779B9u;
     0.0,    0.0,    PROJIE, PROJIF)
 
 
-#define projX       float(PROJECTION_MATRIX._m00)
-#define projY       float(PROJECTION_MATRIX._m11)
-#define projOffsetX float(PROJECTION_MATRIX._m20)
-#define projOffsetY float(PROJECTION_MATRIX._m21)
+#define      projX              float(PROJECTION_MATRIX._m00)
+#define      projY              float(PROJECTION_MATRIX._m11)
+#define      projOffsetX        float(PROJECTION_MATRIX._m20)
+#define      projOffsetY        float(PROJECTION_MATRIX._m21)
+#define      invX               float(INVERSE_PROJECTION_MATRIX._m00)
+#define      invY               float(INVERSE_PROJECTION_MATRIX._m11)
+#define      invOffsetX         float(INVERSE_PROJECTION_MATRIX._m30)
+#define      invOffsetY         float(INVERSE_PROJECTION_MATRIX._m31)
 
-#define invX        float(INVERSE_PROJECTION_MATRIX._m00)
-#define invY        float(INVERSE_PROJECTION_MATRIX._m11)
-#define invOffsetX  float(INVERSE_PROJECTION_MATRIX._m30)
-#define invOffsetY  float(INVERSE_PROJECTION_MATRIX._m31)
+#define      normalBias         float(invX / BUFFER_WIDTH * sqrt(2.0))
 
-#define normalBias  float(invX / BUFFER_WIDTH * sqrt(2.0))
-
-#define unprojectParams  float4(+2.0 * invX,  (_FlipY ? -2.0 : +2.0) * invY,  -invX + invOffsetX,       (_FlipY ? +invY : -invY) + invOffsetY)
-#define projectionParams float4(+0.5 * projX, (_FlipY ? -0.5 : +0.5) * projY, -0.5 + 0.5 * projOffsetX, _FlipY ? -0.5 - 0.5 * projOffsetY : -0.5 + 0.5 * projOffsetY)
-
-
-#define maxApparentCircleRadius            float(invY * _MaxScreenSpaceRadiusHeightRatio * 2.0)
-#define maxApparentCircleRadiusCoefficient float(maxApparentCircleRadius / sqrt(maxApparentCircleRadius * maxApparentCircleRadius + 1.0))
-#define inverseMaxSlopeCompensation        float(1.0 / _MaxSlopeCompensation)
+#define      unprojectParams    float4(+2.0 * invX,  (_FlipY ? -2.0 : +2.0) * invY,  -invX + invOffsetX,       (_FlipY ? +invY : -invY) + invOffsetY)
+#define      projectionParams   float4(+0.5 * projX, (_FlipY ? -0.5 : +0.5) * projY, -0.5 + 0.5 * projOffsetX, _FlipY ? -0.5 - 0.5 * projOffsetY : -0.5 + 0.5 * projOffsetY)
 
 
-#define depthScale  float(_IsPerspective ? (_NearPlane - _FarPlane) / (_NearPlane * _FarPlane) : _FarPlane - _NearPlane)
-#define depthOffset (_IsPerspective ? 1.0 / _NearPlane : _NearPlane)
+#define      maxApparentCircleRadius                 float(invY * _MaxScreenSpaceRadiusHeightRatio * 2.0)
+#define      maxApparentCircleRadiusCoefficient      float(maxApparentCircleRadius / sqrt(maxApparentCircleRadius * maxApparentCircleRadius + 1.0))
+#define      inverseMaxSlopeCompensation             float(1.0 / _MaxSlopeCompensation)
 
 
-#define mipBias float(log2(projY * BUFFER_HEIGHT * 0.5) + _MipBias)
+#define      depthScale         float(_IsPerspective ? (_NearPlane - _FarPlane) / (_NearPlane * _FarPlane) : _FarPlane - _NearPlane)
+#define      depthOffset        float(_IsPerspective ? 1.0 / _NearPlane : _NearPlane)
 
 
-#define CEIL_DIV(a, b) (((a) + (b) - 1) / (b))
+#define      mipBias            float(log2(projY * BUFFER_HEIGHT * 0.5) + _MipBias)
 
-#define CORTAO_PERSPECTIVE_PROJECTION 1
-#define CORTAO_SAMPLE_COUNT 16
-#define CORTAO_RAY_COUNT 16
-#define CORTAO_OCCLUDER_LOOKUP_TABLE 0
-#define CORTAO_BENT_NORMAL_LOOKUP_TABLE 0
+#define      CEIL_DIV(a, b)     (((a) + (b) - 1) / (b))
 
-#define CORTAO_LARGE_FILTER 1
-#define CORTAO_FILTER_SYMMETRY 1
+#define      CORTAO_PERSPECTIVE_PROJECTION       1
+#define      CORTAO_SAMPLE_COUNT                 16
+#define      CORTAO_RAY_COUNT                    16
+#define      CORTAO_OCCLUDER_LOOKUP_TABLE        1
+#define      CORTAO_BENT_NORMAL_LOOKUP_TABLE     0
+#define      CORTAO_LARGE_FILTER                 1
+#define      CORTAO_FILTER_SYMMETRY              1
 
 
 #include "AriaFX/AriaFX_CORTAO_Common.fxh"
 
 
-
-static const uint MIP_COUNT  = 8;
-static const uint PACKED_RES = uint(BUFFER_WIDTH) | (uint(BUFFER_HEIGHT) << 16u);
-
-
-texture DepthInputTex : DEPTH;
-sampler DepthInputSampler { Texture = DepthInputTex; };
-
-texture NormalTex        { Width = BUFFER_WIDTH; Height = BUFFER_HEIGHT; Format = RGBA16F; };
-sampler NormalTexSampler { Texture = NormalTex; };
-
-texture PackedDataBufferMipmapsTex   { Width = BUFFER_WIDTH; Height = BUFFER_HEIGHT; Format = R32F; MipLevels = 8; };
-storage stPackedDataBufferMipmaps0   { Texture = PackedDataBufferMipmapsTex; MipLevel = 0; };
-storage stPackedDataBufferMipmaps1   { Texture = PackedDataBufferMipmapsTex; MipLevel = 1; };
-storage stPackedDataBufferMipmaps2   { Texture = PackedDataBufferMipmapsTex; MipLevel = 2; };
-storage stPackedDataBufferMipmaps3   { Texture = PackedDataBufferMipmapsTex; MipLevel = 3; };
-storage stPackedDataBufferMipmaps4   { Texture = PackedDataBufferMipmapsTex; MipLevel = 4; };
-storage stPackedDataBufferMipmaps5   { Texture = PackedDataBufferMipmapsTex; MipLevel = 5; };
-storage stPackedDataBufferMipmaps6   { Texture = PackedDataBufferMipmapsTex; MipLevel = 6; };
-storage stPackedDataBufferMipmaps7   { Texture = PackedDataBufferMipmapsTex; MipLevel = 7; };
-
-sampler NearestBorderSampler { Texture = PackedDataBufferMipmapsTex; MagFilter = POINT; MinFilter = POINT; MipFilter = POINT; AddressU = BORDER; AddressV = BORDER; };
-sampler NearestClampSampler  { Texture = PackedDataBufferMipmapsTex; MagFilter = POINT; MinFilter = POINT; MipFilter = POINT; AddressU = CLAMP; AddressV = CLAMP; AddressW = CLAMP; };
+static const uint CORTAO_SEED = 0x9E3779B9u; 
+static const uint MIP_COUNT   = 8;
+static const uint PACKED_RES  = uint(BUFFER_WIDTH) | (uint(BUFFER_HEIGHT) << 16u);
 
 
-texture PackedBentNormalsOutputTex { Width = BUFFER_WIDTH; Height = BUFFER_HEIGHT; Format = R32F; };
-texture OcclusionOutputTex         { Width = BUFFER_WIDTH; Height = BUFFER_HEIGHT; Format = R8; };
-texture BentNormalsOutputTex       { Width = BUFFER_WIDTH; Height = BUFFER_HEIGHT; Format = RGBA8; };
-storage stPackedBentNormalsOutput  { Texture = PackedBentNormalsOutputTex; };
-storage stOcclusionOutput          { Texture = OcclusionOutputTex; };
-storage stBentNormalsOutput        { Texture = BentNormalsOutputTex; };
-sampler OcclusionOutputSampler     { Texture = OcclusionOutputTex; };
+#ifndef AO_INPUT_CHANNEL
+#define AO_INPUT_CHANNEL    r
+#endif
 
-sampler NearestBorderSSAOSampler { Texture = OcclusionOutputTex; MagFilter = POINT; MinFilter = POINT; MipFilter = POINT; AddressU = BORDER; AddressV = BORDER; };
+#ifndef AO_DENOISE_TAPS
+#define AO_DENOISE_TAPS     16
+#endif
+
+#define SKY_DEPTH           0.999
+
+
+
+
+
+
+
+/*-----------------------------------------------------------------
+|
+|
+|
+|  TEXTURES & SAMPLERS 
+|
+|	Textures and samplers used in the passes
+|
+|
+|
+------------------------------------------------------------------*/
+texture NormalTex { 
+	Width  = BUFFER_WIDTH; 
+	Height = BUFFER_HEIGHT; 
+	Format = RGBA16F; 
+};
+sampler NormalTexSampler { 
+	Texture = NormalTex; 
+};
+
+
+
+texture PackedDataBufferMipmapsTex { 
+	Width     = BUFFER_WIDTH; 
+	Height    = BUFFER_HEIGHT; 
+	Format    = R32F; 
+	MipLevels = 8; 
+};
+storage stPackedDataBufferMipmaps0 { 
+	Texture  = PackedDataBufferMipmapsTex; 
+	MipLevel = 0; 
+};
+storage stPackedDataBufferMipmaps1 { 
+	Texture  = PackedDataBufferMipmapsTex; 
+	MipLevel = 1; 
+};
+storage stPackedDataBufferMipmaps2 { 
+	Texture  = PackedDataBufferMipmapsTex; 
+	MipLevel = 2; 
+};
+storage stPackedDataBufferMipmaps3 { 
+	Texture  = PackedDataBufferMipmapsTex; 
+	MipLevel = 3; 
+};
+storage stPackedDataBufferMipmaps4 { 
+	Texture  = PackedDataBufferMipmapsTex; 
+	MipLevel = 4; 
+};
+storage stPackedDataBufferMipmaps5 { 
+	Texture  = PackedDataBufferMipmapsTex; 
+	MipLevel = 5; 
+};
+storage stPackedDataBufferMipmaps6 { 
+	Texture  = PackedDataBufferMipmapsTex; 
+	MipLevel = 6; 
+};
+storage stPackedDataBufferMipmaps7 { 
+	Texture  = PackedDataBufferMipmapsTex; 
+	MipLevel = 7; 
+};
+
+
+
+sampler NearestBorderSampler { 
+	Texture   = PackedDataBufferMipmapsTex; 
+	MagFilter = POINT; 
+	MinFilter = POINT;
+	MipFilter = POINT; 
+	AddressU  = BORDER; 
+	AddressV  = BORDER; 
+};
+
+
+
+texture PackedBentNormalsOutputTex { 
+	Width  = BUFFER_WIDTH; 
+	Height = BUFFER_HEIGHT; 
+	Format = R32F; 
+};
+texture OcclusionOutputTex { 
+	Width  = BUFFER_WIDTH; 
+	Height = BUFFER_HEIGHT; 
+	Format = R8; 
+};
+texture BentNormalsOutputTex { 
+	Width  = BUFFER_WIDTH; 
+	Height = BUFFER_HEIGHT; 
+	Format = RGBA8; 
+};
+storage stPackedBentNormalsOutput { 
+	Texture = PackedBentNormalsOutputTex; 
+};
+storage stOcclusionOutput { 
+	Texture = OcclusionOutputTex; 
+};
+storage stBentNormalsOutput { 
+	Texture = BentNormalsOutputTex; 
+};
+sampler OcclusionOutputSampler { 
+	Texture = OcclusionOutputTex; 
+};
+
+
+
+sampler NearestBorderSSAOSampler { 
+	Texture   = OcclusionOutputTex; 
+	MagFilter = POINT; 
+	MinFilter = POINT; 
+	MipFilter = POINT; 
+	AddressU  = BORDER; 
+	AddressV  = BORDER; 
+};
 
 
 texture FilterPassOutputTex     { Width = BUFFER_WIDTH; Height = BUFFER_HEIGHT; Format = R8; };
@@ -395,25 +494,27 @@ sampler BentNormalsLUT8Sampler  { Texture = BentNormalsLUT8; MagFilter = POINT; 
 sampler BentNormalsLUT16Sampler { Texture = BentNormalsLUT16; MagFilter = POINT; MinFilter = POINT; MipFilter = POINT; AddressU = CLAMP; AddressV = CLAMP; };
 
 
-texture OcclusionLUT8  < source = "Occ8.png"; >  { Width = 24; Height = 24; Format = R8; };
-texture OcclusionLUT16 < source = "Occ16.png"; > { Width = 24; Height = 24; Format = R8; };
-sampler OcclusionLUT8Sampler  { Texture = OcclusionLUT8; MagFilter = POINT; MinFilter = POINT; MipFilter = POINT; AddressU = CLAMP; AddressV = CLAMP; };
+texture OcclusionLUT16 < source = "AriaFX_Occ16LUTAtlas.png"; > { Width = 24; Height = 384; Format = RGBA8; };
 sampler OcclusionLUT16Sampler { Texture = OcclusionLUT16; MagFilter = POINT; MinFilter = POINT; MipFilter = POINT; AddressU = CLAMP; AddressV = CLAMP; };
+#define LUT_DIR 24
+#define LUT_RAD 16
 
 
 
 
-/*
-| ===================================================================================
-| ===================================================================================
+
+
+/*--------------------------------------------------------------------------------------
+|
+| 
 |
 |  GENERATE NORMAL BUFFER
 |	
 |		Outputs normal buffer in [0, 1] in view pos
 |
-| ===================================================================================
-| ===================================================================================
-*/
+| 
+| 
+---------------------------------------------------------------------------------------*/
 float4 NormalBuffer(float4 vpos : SV_Position, float2 texcoord : TexCoord) : SV_Target {
     float2 uvd = float2(BUFFER_RCP_WIDTH, BUFFER_RCP_HEIGHT);
     float  vc  = ReShade::GetLinearizedDepth(texcoord);
@@ -455,17 +556,17 @@ float4 NormalBuffer(float4 vpos : SV_Position, float2 texcoord : TexCoord) : SV_
 
 
 
-/*
-| ==============================================================
-| ==============================================================
+/*-----------------------------------------------------------------
+|
+|
 |
 |  COMMON PASS FUNCTIONS 
 |
 |		Functions used by both prepass and main pass
 |
-| ==============================================================
-| ==============================================================
-*/
+|
+|
+------------------------------------------------------------------*/
 
 // Must be -1 to 1 and in view space
 float3 LoadNormal(int2 pixelCoords) {
@@ -476,15 +577,17 @@ float3 LoadNormal(int2 pixelCoords) {
 
 
 
-/*
-| =======================================================
-| =======================================================
+/*-----------------------------------------------------------------
+|
+|
 |
 |  CORTAO PREPASS 
 |
-| =======================================================
-| =======================================================
-*/
+|	Packs depth and normals into a packed buffer for the main pass
+|
+|
+|
+------------------------------------------------------------------*/
 
 float LoadLinearizedDepthAtPixCoords(int2 pixelCoords) {
 	float2 uv = (pixelCoords + 0.5) * BUFFER_PIXEL_SIZE;
@@ -512,7 +615,8 @@ float LoadRawDepthAtPixelCoords(int2 pixelCoords) {
 
 void WritePackedData(int2 pixelCoords, int mipLevel, uint data) {
     float val = asfloat(data);
-    if (mipLevel == 0) tex2Dstore(stPackedDataBufferMipmaps0, pixelCoords, val);
+
+    if      (mipLevel == 0) tex2Dstore(stPackedDataBufferMipmaps0, pixelCoords, val);
     else if (mipLevel == 1) tex2Dstore(stPackedDataBufferMipmaps1, pixelCoords, val);
     else if (mipLevel == 2) tex2Dstore(stPackedDataBufferMipmaps2, pixelCoords, val);
     else if (mipLevel == 3) tex2Dstore(stPackedDataBufferMipmaps3, pixelCoords, val);
@@ -597,15 +701,19 @@ void CORTAOPrepassCS(uint2 pixelCoords : SV_DispatchThreadID) {
 
 
 
-/*
-| =====================================================================
-| =====================================================================
+
+
+/*-----------------------------------------------------------------
 |
-| CORTAO MAIN PASS 
 |
-| =====================================================================
-| =====================================================================
-*/
+|
+|  CORTAO MAIN PASS 
+|
+|	Outputs Occlusion 
+|
+|
+|
+------------------------------------------------------------------*/
 
 // Reorders the threads inside the workgroup to be more cache coherent
 uint2 Deinterleave(uint index) {
@@ -679,11 +787,17 @@ float3 RayDirection(uint rayIndex) {
 }
 
 
-float SampleOccluderLookupTable(float3 texCoords) {
-	//return occluderLookupTable.SampleLevel(nearestClampSampler, texCoords, 0.0); //requires SM6.7 for integer sampling
-	// need a texcoord way to sample
-	float olookup = tex2Dlod(OcclusionLUT16Sampler, float4(texCoords, 0.0));
-	return olookup;
+uint LoadRayMask(float3 uvw)   // uvw in 0..1, same as your original 3D coords
+{
+    int3 p = clamp(int3(uvw * float3(LUT_DIR, LUT_DIR, LUT_RAD)), 0, int3(LUT_DIR - 1, LUT_DIR - 1, LUT_RAD - 1));
+    float2 uv = float2(p.x + 0.5, p.z * LUT_DIR + p.y + 0.5) / float2(LUT_DIR, LUT_DIR * LUT_RAD);
+    float4 t = tex2Dlod(OcclusionLUT16Sampler, float4(uv, 0, 0));
+    return uint(t.r * 255.0 + 0.5) | (uint(t.g * 255.0 + 0.5) << 8);   // for the 8-ray file, drop the G part
+}
+uint SampleOccluderLookupTable(float3 texCoords) {
+	//float olookup = tex2Dlod(OcclusionLUT16Sampler, float4(texCoords, 0.0));
+	//return asuint(olookup);
+	return LoadRayMask(texCoords);
 }
 
 
@@ -788,7 +902,7 @@ uint ComputeRayOcclusion(float offsetDither, float3x3 offsetTransform, float3x3 
 				float3 lookupCoords = float3(sphereMapCoordinates, occluderRadius * sqrt(0.5));
 				
 				// Sphere map projection fails if the tangent space direction is (0, 0, -1), so ignore the invalid sample we do in that case.
-				occluderRayBits = SampleOccluderLookupTable(lookupCoords) & (hemisphereDirection.z > float(-0.99) ? uint(4294967296.0) : 0u);
+				occluderRayBits = SampleOccluderLookupTable(lookupCoords) & (hemisphereDirection.z > float(-0.99) ? 0xFFFFFFFFu : 0u);
 			#else
 			{
 				// Calculate the angular size of the occluder. This wraps the occluder around the hemisphere,
@@ -1036,15 +1150,17 @@ void CORTAOMainOcclusionPassCS(uint2 workgroupID : SV_GroupID, uint localIndex :
 
 
 
-/*
-| =====================================================================
-| =====================================================================
+/*-----------------------------------------------------------------
 |
-| CORTAO FILTER PASS 
 |
-| =====================================================================
-| =====================================================================
-*/
+|
+|  CORTAO FILTER PASS 
+|
+|	Filters occlusion output to be more temporally stable
+|
+|
+|
+------------------------------------------------------------------*/
 
 // Probably Have to move to a RGBA8 non packed
 uint4 GatherPackedData(float2 texCoords, int2 offset) {
@@ -1219,15 +1335,17 @@ void CORTAOFilterPassCS(uint2 threadID : SV_DispatchThreadID) {
 
 
 
-/*
-| =======================================================================================
-| =======================================================================================
+/*-----------------------------------------------------------------
 |
-| DENOISE PASS
 |
-| =======================================================================================
-| =======================================================================================
-*/
+|
+|  DENOISE PASS 
+|
+|	Denoises filtered occlusion output
+|
+|
+|
+------------------------------------------------------------------*/
 
 int2 ClampPx(int2 p)
 {
@@ -1259,8 +1377,7 @@ float FetchDepth(int2 p)
 float FetchAO(int2 p, bool second)
 {
     p = ClampPx(p);
-    return second ? tex2Dfetch(sAOTemp, p).x
-                  : tex2Dfetch(FilterPassOutputSampler, p).AO_INPUT_CHANNEL;
+    return second ? tex2Dfetch(sAOTemp, p).x : tex2Dfetch(FilterPassOutputSampler, p).AO_INPUT_CHANNEL;
 }
 
 float InterleavedGradientNoise(float2 p)
@@ -1451,17 +1568,17 @@ float4 PS_Debug(float4 vpos : SV_Position, float2 uv : TEXCOORD) : SV_Target
 }
 
 
-/*
-| =======================================================================================
-| =======================================================================================
+/*-----------------------------------------------------------------
 |
-| FINAL PASS
 |
-|	Adds occlusion values to screen
 |
-| =======================================================================================
-| =======================================================================================
-*/
+|  FINAL PASS
+|
+|	Adds occlusion to screen
+|
+|
+|
+------------------------------------------------------------------*/
 float4 CORTAOFinalPass(float4 position : SV_POSITION, float2 texcoord : TEXCOORD) : SV_TARGET {
     float3 colour = tex2D(ReShade::BackBuffer, texcoord).rgb;
 	float  occ    = tex2D(AOCleanSampler, texcoord).r;
@@ -1471,15 +1588,18 @@ float4 CORTAOFinalPass(float4 position : SV_POSITION, float2 texcoord : TEXCOORD
 
 
 
-/*
-| ==========================================================================
-| ==========================================================================
+
+
+
+/*-----------------------------------------------------------------
 |
-|  RESHADE TECHNIQUES
 |
-| ==========================================================================
-| ==========================================================================
-*/
+|
+|  TECHNIQUES 
+|
+|
+|
+------------------------------------------------------------------*/
 technique AriaFXCORTAO < ui_label = "AriaFX: CORTAO"; ui_tooltip = "AO"; > {
 	pass { // Normal Buffer
 		VertexShader = PostProcessVS;
